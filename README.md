@@ -1,7 +1,7 @@
 # P4 - Packet Capture and Analysis
 
-- Name: TODO
-- Email: TODO@u.boisestate.edu
+- Name: Van Nguyen
+- Email: vannguyen599@u.boisestate.edu
 - Class: CS425-001
 
 ## Known Bugs or Issues
