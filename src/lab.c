@@ -3,174 +3,174 @@
 
 /* ---------- byte readers: every value is assembled with shifts ---------- */
 
-static uint16_t be16(const uint8_t *p)
+static uint16_t get_be16(const uint8_t *p)
 {
   return (uint16_t)((p[0] << 8) | p[1]);
 }
 
-static uint32_t be32(const uint8_t *p)
+static uint32_t get_be32(const uint8_t *p)
 {
   return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
-static uint32_t le32(const uint8_t *p)
+static uint32_t get_le32(const uint8_t *p)
 {
   return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | (uint32_t)p[0];
 }
 
-static uint32_t rd32(const pcap_reader_t *rd, const uint8_t *p)
+static uint32_t file_u32(const cap_cursor_t *cur, const uint8_t *p)
 {
-  return rd->big_endian ? be32(p) : le32(p);
+  return cur->file_is_be ? get_be32(p) : get_le32(p);
 }
 
-static uint16_t rd16(const pcap_reader_t *rd, const uint8_t *p)
+static uint16_t file_u16(const cap_cursor_t *cur, const uint8_t *p)
 {
-  return rd->big_endian ? be16(p) : (uint16_t)((p[1] << 8) | p[0]);
+  return cur->file_is_be ? get_be16(p) : (uint16_t)((p[1] << 8) | p[0]);
 }
 
-/* ---------------------------- Layer 1: pcap ---------------------------- */
+/* ---------------------------- Layer 1: capture ---------------------------- */
 
-pcap_status_t pcap_open(pcap_reader_t *rd, const uint8_t *buf, size_t len)
+cap_status_t cap_begin(cap_cursor_t *cur, const uint8_t *base, size_t size)
 {
   static const uint8_t pcapng_magic[4] = {0x0a, 0x0d, 0x0d, 0x0a};
 
-  if (len >= sizeof pcapng_magic && memcmp(buf, pcapng_magic, sizeof pcapng_magic) == 0)
+  if (size >= sizeof pcapng_magic && memcmp(base, pcapng_magic, sizeof pcapng_magic) == 0)
   {
-    return PCAP_ERR_PCAPNG;
+    return CAP_BAD_PCAPNG;
   }
-  if (len < PCAP_FILE_HEADER_LEN)
+  if (size < CAP_FILE_HDR)
   {
-    return PCAP_ERR_SHORT;
+    return CAP_BAD_SHORT;
   }
 
-  if (le32(buf) == 0xa1b2c3d4U)
+  if (get_le32(base) == 0xa1b2c3d4U)
   {
-    rd->big_endian = false;
+    cur->file_is_be = false;
   }
-  else if (be32(buf) == 0xa1b2c3d4U)
+  else if (get_be32(base) == 0xa1b2c3d4U)
   {
-    rd->big_endian = true;
+    cur->file_is_be = true;
   }
   else
   {
-    return PCAP_ERR_MAGIC;
+    return CAP_BAD_MAGIC;
   }
 
-  rd->buf = buf;
-  rd->len = len;
-  rd->pos = PCAP_FILE_HEADER_LEN;
-  rd->index = 0;
-  rd->snaplen = rd32(rd, buf + 16);
+  cur->base = base;
+  cur->size = size;
+  cur->offset = CAP_FILE_HDR;
+  cur->count_read = 0;
+  cur->snap_limit = file_u32(cur, base + 16);
 
-  if (rd16(rd, buf + 4) != 2)
+  if (file_u16(cur, base + 4) != 2)
   {
-    return PCAP_ERR_VERSION;
+    return CAP_BAD_VERSION;
   }
-  if (rd32(rd, buf + 20) != 1)
+  if (file_u32(cur, base + 20) != 1)
   {
-    return PCAP_ERR_LINKTYPE;
+    return CAP_BAD_LINK;
   }
-  return PCAP_OK;
+  return CAP_OK;
 }
 
-pcap_status_t pcap_next(pcap_reader_t *rd, pcap_record_t *rec)
+cap_status_t cap_fetch(cap_cursor_t *cur, cap_frame_t *out)
 {
-  size_t left = rd->len - rd->pos;
-  if (left == 0)
+  size_t remaining = cur->size - cur->offset;
+  if (remaining == 0)
   {
-    return PCAP_END;
+    return CAP_DONE;
   }
-  if (left < PCAP_RECORD_HEADER_LEN)
+  if (remaining < CAP_REC_HDR)
   {
-    return PCAP_ERR_RECHDR;
-  }
-
-  const uint8_t *h = rd->buf + rd->pos;
-  uint32_t caplen = rd32(rd, h + 8);
-  uint32_t origlen = rd32(rd, h + 12);
-  if (caplen > origlen)
-  {
-    return PCAP_ERR_CAPLEN;
-  }
-  if (caplen > left - PCAP_RECORD_HEADER_LEN)
-  {
-    return PCAP_ERR_RECDATA;
+    return CAP_BAD_RECHDR;
   }
 
-  rec->ts_sec = rd32(rd, h);
-  rec->ts_usec = rd32(rd, h + 4);
-  rec->caplen = caplen;
-  rec->origlen = origlen;
-  rec->data = h + PCAP_RECORD_HEADER_LEN;
-  rd->pos += PCAP_RECORD_HEADER_LEN + caplen;
-  rd->index++;
-  return PCAP_OK;
+  const uint8_t *h = cur->base + cur->offset;
+  uint32_t captured = file_u32(cur, h + 8);
+  uint32_t wire_len = file_u32(cur, h + 12);
+  if (captured > wire_len)
+  {
+    return CAP_BAD_CAPLEN;
+  }
+  if (captured > remaining - CAP_REC_HDR)
+  {
+    return CAP_BAD_RECDATA;
+  }
+
+  out->sec = file_u32(cur, h);
+  out->usec = file_u32(cur, h + 4);
+  out->captured = captured;
+  out->wire_len = wire_len;
+  out->bytes = h + CAP_REC_HDR;
+  cur->offset += CAP_REC_HDR + captured;
+  cur->count_read++;
+  return CAP_OK;
 }
 
-const char *pcap_strerror(pcap_status_t st)
+const char *cap_status_text(cap_status_t st)
 {
   switch (st)
   {
-  case PCAP_OK:
+  case CAP_OK:
     return "no error";
-  case PCAP_END:
+  case CAP_DONE:
     return "end of capture";
-  case PCAP_ERR_SHORT:
+  case CAP_BAD_SHORT:
     return "file is shorter than the 24 byte pcap header";
-  case PCAP_ERR_PCAPNG:
+  case CAP_BAD_PCAPNG:
     return "file is pcapng, not pcap (save it as Wireshark/tcpdump/... - pcap)";
-  case PCAP_ERR_MAGIC:
+  case CAP_BAD_MAGIC:
     return "not a pcap file (bad magic number)";
-  case PCAP_ERR_VERSION:
+  case CAP_BAD_VERSION:
     return "unsupported pcap major version";
-  case PCAP_ERR_LINKTYPE:
+  case CAP_BAD_LINK:
     return "link type is not Ethernet";
-  case PCAP_ERR_RECHDR:
+  case CAP_BAD_RECHDR:
     return "record header runs past the end of the file";
-  case PCAP_ERR_CAPLEN:
+  case CAP_BAD_CAPLEN:
     return "record captured more bytes than were on the wire";
-  case PCAP_ERR_RECDATA:
+  case CAP_BAD_RECDATA:
     return "record data runs past the end of the file";
   }
   return "unknown error"; // GCOVR_EXCL_LINE
 }
 
-/* ------------------------- Layer 2: header parsers ------------------------ */
+/* ------------------------- Layer 2: header readers ------------------------ */
 
-bool eth_parse(const uint8_t *p, size_t len, eth_hdr_t *out)
+bool ether_read(const uint8_t *p, size_t len, ether_t *out)
 {
-  if (len < ETH_HDR_LEN)
+  if (len < ETHER_HDR_BYTES)
   {
     return false;
   }
-  memcpy(out->dst, p, 6);
-  memcpy(out->src, p + 6, 6);
-  out->ethertype = be16(p + 12);
+  memcpy(out->to, p, 6);
+  memcpy(out->from, p + 6, 6);
+  out->type = get_be16(p + 12);
   return true;
 }
 
-bool arp_parse(const uint8_t *p, size_t len, arp_pkt_t *out)
+bool arp_read(const uint8_t *p, size_t len, arp_msg_t *out)
 {
-  if (len < ARP_PKT_LEN)
+  if (len < ARP_BYTES)
   {
     return false;
   }
-  bool ethernet_ipv4 = be16(p) == 1 && be16(p + 2) == ETHERTYPE_IPV4 && p[4] == 6 && p[5] == 4;
+  bool ethernet_ipv4 = get_be16(p) == 1 && get_be16(p + 2) == ETYPE_IP4 && p[4] == 6 && p[5] == 4;
   if (!ethernet_ipv4)
   {
     return false;
   }
-  out->opcode = be16(p + 6);
-  memcpy(out->sender_mac, p + 8, 6);
-  out->sender_ip = be32(p + 14);
-  memcpy(out->target_mac, p + 18, 6);
-  out->target_ip = be32(p + 24);
+  out->op = get_be16(p + 6);
+  memcpy(out->sha, p + 8, 6);
+  out->spa = get_be32(p + 14);
+  memcpy(out->tha, p + 18, 6);
+  out->tpa = get_be32(p + 24);
   return true;
 }
 
-bool ipv4_parse(const uint8_t *p, size_t len, bool snipped, ipv4_hdr_t *out)
+bool ip4_read(const uint8_t *p, size_t len, bool cut_short, ip4_t *out)
 {
-  if (len < IPV4_MIN_HDR_LEN)
+  if (len < IP4_MIN_BYTES)
   {
     return false;
   }
@@ -181,27 +181,27 @@ bool ipv4_parse(const uint8_t *p, size_t len, bool snipped, ipv4_hdr_t *out)
     return false;
   }
 
-  uint16_t total = be16(p + 2);
-  if (total < ihl * 4 || (total > len && !snipped))
+  uint16_t total = get_be16(p + 2);
+  if (total < ihl * 4 || (total > len && !cut_short))
   {
     return false;
   }
 
-  uint16_t frag = be16(p + 6);
-  out->header_len = (uint8_t)(ihl * 4);
-  out->total_len = total;
-  out->more_fragments = (frag & 0x2000U) != 0;
-  out->frag_offset = frag & 0x1fffU;
-  out->protocol = p[9];
-  out->checksum = be16(p + 10);
-  out->src = be32(p + 12);
-  out->dst = be32(p + 16);
+  uint16_t frag = get_be16(p + 6);
+  out->hlen = (uint8_t)(ihl * 4);
+  out->tlen = total;
+  out->mf = (frag & 0x2000U) != 0;
+  out->foff = frag & 0x1fffU;
+  out->proto = p[9];
+  out->csum = get_be16(p + 10);
+  out->saddr = get_be32(p + 12);
+  out->daddr = get_be32(p + 16);
   return true;
 }
 
-bool tcp_parse(const uint8_t *p, size_t len, tcp_hdr_t *out)
+bool tcp_read(const uint8_t *p, size_t len, tcp_t *out)
 {
-  if (len < TCP_MIN_HDR_LEN)
+  if (len < TCP_MIN_BYTES)
   {
     return false;
   }
@@ -210,41 +210,41 @@ bool tcp_parse(const uint8_t *p, size_t len, tcp_hdr_t *out)
   {
     return false;
   }
-  out->src_port = be16(p);
-  out->dst_port = be16(p + 2);
-  out->seq = be32(p + 4);
-  out->ack = be32(p + 8);
-  out->header_len = (uint8_t)(offset * 4);
+  out->sport = get_be16(p);
+  out->dport = get_be16(p + 2);
+  out->seq = get_be32(p + 4);
+  out->ack = get_be32(p + 8);
+  out->hlen = (uint8_t)(offset * 4);
   out->flags = p[13];
-  out->window = be16(p + 14);
-  out->checksum = be16(p + 16);
+  out->wnd = get_be16(p + 14);
+  out->csum = get_be16(p + 16);
   return true;
 }
 
-bool udp_parse(const uint8_t *p, size_t len, size_t ip_payload, udp_hdr_t *out)
+bool udp_read(const uint8_t *p, size_t len, size_t ip_payload, udp_t *out)
 {
-  if (len < UDP_HDR_LEN)
+  if (len < UDP_BYTES)
   {
     return false;
   }
-  uint16_t length = be16(p + 4);
-  if (length < UDP_HDR_LEN || length > ip_payload)
+  uint16_t length = get_be16(p + 4);
+  if (length < UDP_BYTES || length > ip_payload)
   {
     return false;
   }
-  out->src_port = be16(p);
-  out->dst_port = be16(p + 2);
-  out->length = length;
-  out->checksum = be16(p + 6);
+  out->sport = get_be16(p);
+  out->dport = get_be16(p + 2);
+  out->len = length;
+  out->csum = get_be16(p + 6);
   return true;
 }
 
-uint32_t cksum_accumulate(uint32_t sum, const uint8_t *buf, size_t len)
+uint32_t sum_words(uint32_t sum, const uint8_t *buf, size_t len)
 {
   size_t i = 0;
   for (; i + 1 < len; i += 2)
   {
-    sum += be16(buf + i);
+    sum += get_be16(buf + i);
   }
   if (i < len)
   {
@@ -253,7 +253,7 @@ uint32_t cksum_accumulate(uint32_t sum, const uint8_t *buf, size_t len)
   return sum;
 }
 
-uint16_t cksum_finish(uint32_t sum)
+uint16_t fold_sum(uint32_t sum)
 {
   while (sum >> 16)
   {
@@ -262,37 +262,37 @@ uint16_t cksum_finish(uint32_t sum)
   return (uint16_t)~sum;
 }
 
-uint16_t inet_checksum(const uint8_t *buf, size_t len)
+uint16_t checksum16(const uint8_t *buf, size_t len)
 {
-  return cksum_finish(cksum_accumulate(0, buf, len));
+  return fold_sum(sum_words(0, buf, len));
 }
 
-uint16_t l4_checksum(uint32_t src, uint32_t dst, uint8_t proto, const uint8_t *seg, size_t seg_len)
+uint16_t l4_sum(uint32_t src, uint32_t dst, uint8_t proto, const uint8_t *seg, size_t seg_len)
 {
   uint32_t sum = (src >> 16) + (src & 0xffffU) + (dst >> 16) + (dst & 0xffffU);
   sum += proto;
   sum += (uint32_t)seg_len;
-  return cksum_finish(cksum_accumulate(sum, seg, seg_len));
+  return fold_sum(sum_words(sum, seg, seg_len));
 }
 
-void fmt_mac(char *out, size_t size, const uint8_t mac[6])
+void format_mac(char *out, size_t size, const uint8_t mac[6])
 {
   snprintf(out, size, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
-void fmt_ipv4(char *out, size_t size, uint32_t ip)
+void format_ip4(char *out, size_t size, uint32_t ip)
 {
   snprintf(out, size, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 0xffU, (ip >> 8) & 0xffU, ip & 0xffU);
 }
 
-void fmt_tcp_flags(char *out, size_t size, uint8_t flags)
+void format_flags(char *out, size_t size, uint8_t flags)
 {
   static const struct
   {
     uint8_t bit;
     char letter;
-  } order[] = {{TCP_FIN, 'F'}, {TCP_SYN, 'S'}, {TCP_RST, 'R'}, {TCP_PSH, 'P'},
-               {TCP_URG, 'U'}, {TCP_ECE, 'E'}, {TCP_CWR, 'W'}};
+  } order[] = {{FLAG_FIN, 'F'}, {FLAG_SYN, 'S'}, {FLAG_RST, 'R'}, {FLAG_PSH, 'P'},
+               {FLAG_URG, 'U'}, {FLAG_ECE, 'E'}, {FLAG_CWR, 'W'}};
 
   char tmp[16];
   size_t n = 0;
@@ -303,7 +303,7 @@ void fmt_tcp_flags(char *out, size_t size, uint8_t flags)
       tmp[n++] = order[i].letter;
     }
   }
-  if (flags & TCP_ACK)
+  if (flags & FLAG_ACK)
   {
     tmp[n++] = '.';
   }
@@ -315,250 +315,250 @@ void fmt_tcp_flags(char *out, size_t size, uint8_t flags)
 
 typedef enum
 {
-  CK_OK,
-  CK_BAD,
-  CK_NONE,
-  CK_PARTIAL
-} cksum_state_t;
+  VERDICT_OK,
+  VERDICT_BAD,
+  VERDICT_NONE,
+  VERDICT_PARTIAL
+} verdict_t;
 
-static const char *cksum_name(cksum_state_t s)
+static const char *verdict_text(verdict_t v)
 {
-  switch (s)
+  switch (v)
   {
-  case CK_OK:
+  case VERDICT_OK:
     return "ok";
-  case CK_BAD:
+  case VERDICT_BAD:
     return "bad";
-  case CK_NONE:
+  case VERDICT_NONE:
     return "none";
-  case CK_PARTIAL:
+  case VERDICT_PARTIAL:
     break;
   }
   return "partial";
 }
 
 /* Verify a segment whose IPv4 header said it is `needed` bytes long. */
-static cksum_state_t judge_l4(const ipv4_hdr_t *ip, const uint8_t *seg, size_t have, size_t needed)
+static verdict_t check_l4(const ip4_t *ip, const uint8_t *seg, size_t have, size_t needed)
 {
   if (have < needed)
   {
-    return CK_PARTIAL;
+    return VERDICT_PARTIAL;
   }
-  return l4_checksum(ip->src, ip->dst, ip->protocol, seg, needed) == 0 ? CK_OK : CK_BAD;
+  return l4_sum(ip->saddr, ip->daddr, ip->proto, seg, needed) == 0 ? VERDICT_OK : VERDICT_BAD;
 }
 
-static bool describe_transport(const ipv4_hdr_t *ip, const uint8_t *seg, size_t have,
-                               char *line, size_t size, flow_key_t *key)
+static bool render_l4(const ip4_t *ip, const uint8_t *seg, size_t have,
+                      char *desc, size_t size, conn_key_t *key)
 {
-  size_t payload = ip->total_len - ip->header_len;
+  size_t payload = ip->tlen - ip->hlen;
   char src[16];
   char dst[16];
-  fmt_ipv4(src, sizeof src, ip->src);
-  fmt_ipv4(dst, sizeof dst, ip->dst);
+  format_ip4(src, sizeof src, ip->saddr);
+  format_ip4(dst, sizeof dst, ip->daddr);
 
-  if (ip->protocol == IPPROTO_TCP_NUM)
+  if (ip->proto == PROTO_TCP)
   {
-    tcp_hdr_t tcp;
-    if (!tcp_parse(seg, have, &tcp))
+    tcp_t tcp;
+    if (!tcp_read(seg, have, &tcp))
     {
-      snprintf(line, size, "malformed TCP");
+      snprintf(desc, size, "malformed TCP");
       return false;
     }
     char flags[16];
-    fmt_tcp_flags(flags, sizeof flags, tcp.flags);
-    size_t data = payload - tcp.header_len; /* tcp_parse proved the header fits inside the payload */
-    cksum_state_t ck = judge_l4(ip, seg, have, payload);
-    snprintf(line, size, "TCP %s:%u > %s:%u [%s] seq=%u ack=%u win=%u len=%zu cksum=%s",
-             src, tcp.src_port, dst, tcp.dst_port, flags, tcp.seq, tcp.ack, tcp.window,
-             data, cksum_name(ck));
-    key->src_port = tcp.src_port;
-    key->dst_port = tcp.dst_port;
+    format_flags(flags, sizeof flags, tcp.flags);
+    size_t data = payload - tcp.hlen; /* tcp_read proved the header fits inside the payload */
+    verdict_t v = check_l4(ip, seg, have, payload);
+    snprintf(desc, size, "TCP %s:%u > %s:%u [%s] seq=%u ack=%u win=%u len=%zu cksum=%s",
+             src, tcp.sport, dst, tcp.dport, flags, tcp.seq, tcp.ack, tcp.wnd,
+             data, verdict_text(v));
+    key->from_port = tcp.sport;
+    key->to_port = tcp.dport;
   }
   else
   {
-    udp_hdr_t udp;
-    if (!udp_parse(seg, have, payload, &udp))
+    udp_t udp;
+    if (!udp_read(seg, have, payload, &udp))
     {
-      snprintf(line, size, "malformed UDP");
+      snprintf(desc, size, "malformed UDP");
       return false;
     }
-    cksum_state_t ck = udp.checksum == 0 ? CK_NONE : judge_l4(ip, seg, have, udp.length);
-    snprintf(line, size, "UDP %s:%u > %s:%u len=%u cksum=%s",
-             src, udp.src_port, dst, udp.dst_port, udp.length - UDP_HDR_LEN, cksum_name(ck));
-    key->src_port = udp.src_port;
-    key->dst_port = udp.dst_port;
+    verdict_t v = udp.csum == 0 ? VERDICT_NONE : check_l4(ip, seg, have, udp.len);
+    snprintf(desc, size, "UDP %s:%u > %s:%u len=%u cksum=%s",
+             src, udp.sport, dst, udp.dport, udp.len - UDP_BYTES, verdict_text(v));
+    key->from_port = udp.sport;
+    key->to_port = udp.dport;
   }
-  key->protocol = ip->protocol;
-  key->src_ip = ip->src;
-  key->dst_ip = ip->dst;
+  key->proto = ip->proto;
+  key->from_ip = ip->saddr;
+  key->to_ip = ip->daddr;
   return true;
 }
 
-static bool describe_ipv4(const uint8_t *pkt, size_t avail, bool snipped,
-                          char *line, size_t size, flow_key_t *key)
+static bool render_ip4(const uint8_t *pkt, size_t avail, bool cut_short,
+                       char *desc, size_t size, conn_key_t *key)
 {
-  ipv4_hdr_t ip;
-  if (!ipv4_parse(pkt, avail, snipped, &ip))
+  ip4_t ip;
+  if (!ip4_read(pkt, avail, cut_short, &ip))
   {
-    snprintf(line, size, "malformed IPv4");
+    snprintf(desc, size, "malformed IPv4");
     return false;
   }
 
   char src[16];
   char dst[16];
-  fmt_ipv4(src, sizeof src, ip.src);
-  fmt_ipv4(dst, sizeof dst, ip.dst);
+  format_ip4(src, sizeof src, ip.saddr);
+  format_ip4(dst, sizeof dst, ip.daddr);
 
-  if (inet_checksum(pkt, ip.header_len) != 0)
+  if (checksum16(pkt, ip.hlen) != 0)
   {
-    snprintf(line, size, "IPv4 %s > %s proto=%u bad-header-cksum", src, dst, ip.protocol);
+    snprintf(desc, size, "IPv4 %s > %s proto=%u bad-header-cksum", src, dst, ip.proto);
     return false;
   }
-  if (ip.more_fragments || ip.frag_offset != 0)
+  if (ip.mf || ip.foff != 0)
   {
-    snprintf(line, size, "IPv4 %s > %s proto=%u fragment", src, dst, ip.protocol);
+    snprintf(desc, size, "IPv4 %s > %s proto=%u fragment", src, dst, ip.proto);
     return false;
   }
-  if (ip.protocol != IPPROTO_TCP_NUM && ip.protocol != IPPROTO_UDP_NUM)
+  if (ip.proto != PROTO_TCP && ip.proto != PROTO_UDP)
   {
-    snprintf(line, size, "IPv4 %s > %s proto=%u", src, dst, ip.protocol);
+    snprintf(desc, size, "IPv4 %s > %s proto=%u", src, dst, ip.proto);
     return false;
   }
 
-  /* Anything past total_len is Ethernet padding, anything past avail was never captured. */
-  size_t kept = ip.total_len < avail ? ip.total_len : avail;
-  return describe_transport(&ip, pkt + ip.header_len, kept - ip.header_len, line, size, key);
+  /* Anything past tlen is Ethernet padding, anything past avail was never captured. */
+  size_t kept = ip.tlen < avail ? ip.tlen : avail;
+  return render_l4(&ip, pkt + ip.hlen, kept - ip.hlen, desc, size, key);
 }
 
-static void describe_arp(const uint8_t *pkt, size_t avail, char *line, size_t size)
+static void render_arp(const uint8_t *pkt, size_t avail, char *desc, size_t size)
 {
-  arp_pkt_t arp;
-  if (!arp_parse(pkt, avail, &arp))
+  arp_msg_t arp;
+  if (!arp_read(pkt, avail, &arp))
   {
-    snprintf(line, size, "malformed ARP");
+    snprintf(desc, size, "malformed ARP");
     return;
   }
 
   char a[16];
   char b[16];
   char mac[18];
-  if (arp.opcode == 1)
+  if (arp.op == 1)
   {
-    fmt_ipv4(a, sizeof a, arp.target_ip);
-    fmt_ipv4(b, sizeof b, arp.sender_ip);
-    snprintf(line, size, "ARP request who-has %s tell %s", a, b);
+    format_ip4(a, sizeof a, arp.tpa);
+    format_ip4(b, sizeof b, arp.spa);
+    snprintf(desc, size, "ARP request who-has %s tell %s", a, b);
   }
-  else if (arp.opcode == 2)
+  else if (arp.op == 2)
   {
-    fmt_ipv4(a, sizeof a, arp.sender_ip);
-    fmt_mac(mac, sizeof mac, arp.sender_mac);
-    snprintf(line, size, "ARP reply %s is-at %s", a, mac);
+    format_ip4(a, sizeof a, arp.spa);
+    format_mac(mac, sizeof mac, arp.sha);
+    snprintf(desc, size, "ARP reply %s is-at %s", a, mac);
   }
   else
   {
-    snprintf(line, size, "ARP op=%u", arp.opcode);
+    snprintf(desc, size, "ARP op=%u", arp.op);
   }
 }
 
-bool decode_frame(const uint8_t *frame, size_t caplen, size_t origlen,
-                  char *line, size_t line_size, flow_key_t *key)
+bool describe_frame(const uint8_t *frame, size_t captured, size_t wire_len,
+                    char *desc, size_t desc_size, conn_key_t *key)
 {
-  eth_hdr_t eth;
-  if (!eth_parse(frame, caplen, &eth))
+  ether_t eth;
+  if (!ether_read(frame, captured, &eth))
   {
-    snprintf(line, line_size, "malformed Ethernet");
+    snprintf(desc, desc_size, "malformed Ethernet");
     return false;
   }
 
-  const uint8_t *payload = frame + ETH_HDR_LEN;
-  size_t avail = caplen - ETH_HDR_LEN;
-  switch (eth.ethertype)
+  const uint8_t *payload = frame + ETHER_HDR_BYTES;
+  size_t avail = captured - ETHER_HDR_BYTES;
+  switch (eth.type)
   {
-  case ETHERTYPE_ARP:
-    describe_arp(payload, avail, line, line_size);
+  case ETYPE_ARP:
+    render_arp(payload, avail, desc, desc_size);
     return false;
-  case ETHERTYPE_IPV4:
-    return describe_ipv4(payload, avail, caplen < origlen, line, line_size, key);
+  case ETYPE_IP4:
+    return render_ip4(payload, avail, captured < wire_len, desc, desc_size, key);
   default:
-    snprintf(line, line_size, "Ethernet type=0x%04x", eth.ethertype);
+    snprintf(desc, desc_size, "Ethernet type=0x%04x", eth.type);
     return false;
   }
 }
 
-void flow_table_init(flow_table_t *t)
+void conn_table_init(conn_table_t *t)
 {
-  t->items = NULL;
-  t->count = 0;
-  t->capacity = 0;
+  t->rows = NULL;
+  t->used = 0;
+  t->room = 0;
 }
 
-void flow_table_free(flow_table_t *t)
+void conn_table_free(conn_table_t *t)
 {
-  free(t->items);
-  flow_table_init(t);
+  free(t->rows);
+  conn_table_init(t);
 }
 
-static bool same_flow(const flow_key_t *first, const flow_key_t *k)
+static bool same_conn(const conn_key_t *origin, const conn_key_t *k)
 {
-  if (first->protocol != k->protocol)
+  if (origin->proto != k->proto)
   {
     return false;
   }
-  bool forward = first->src_ip == k->src_ip && first->src_port == k->src_port &&
-                 first->dst_ip == k->dst_ip && first->dst_port == k->dst_port;
-  bool reverse = first->src_ip == k->dst_ip && first->src_port == k->dst_port &&
-                 first->dst_ip == k->src_ip && first->dst_port == k->src_port;
+  bool forward = origin->from_ip == k->from_ip && origin->from_port == k->from_port &&
+                 origin->to_ip == k->to_ip && origin->to_port == k->to_port;
+  bool reverse = origin->from_ip == k->to_ip && origin->from_port == k->to_port &&
+                 origin->to_ip == k->from_ip && origin->to_port == k->from_port;
   return forward || reverse;
 }
 
-bool flow_table_add(flow_table_t *t, const flow_key_t *key, uint64_t wire_bytes)
+bool conn_table_note(conn_table_t *t, const conn_key_t *key, uint64_t wire_octets)
 {
-  flow_t *f = NULL;
-  for (size_t i = 0; i < t->count && f == NULL; i++)
+  conn_t *c = NULL;
+  for (size_t i = 0; i < t->used && c == NULL; i++)
   {
-    if (same_flow(&t->items[i].first, key))
+    if (same_conn(&t->rows[i].origin, key))
     {
-      f = &t->items[i];
+      c = &t->rows[i];
     }
   }
 
-  if (f == NULL)
+  if (c == NULL)
   {
-    if (t->count == t->capacity)
+    if (t->used == t->room)
     {
-      size_t cap = t->capacity == 0 ? 8 : t->capacity * 2;
-      flow_t *grown = realloc(t->items, cap * sizeof *grown);
+      size_t room = t->room == 0 ? 8 : t->room * 2;
+      conn_t *grown = realloc(t->rows, room * sizeof *grown);
       if (grown == NULL) // GCOVR_EXCL_START
       {
         return false;
       } // GCOVR_EXCL_STOP
-      t->items = grown;
-      t->capacity = cap;
+      t->rows = grown;
+      t->room = room;
     }
-    f = &t->items[t->count++];
-    f->first = *key;
-    f->packets = 0;
-    f->bytes = 0;
+    c = &t->rows[t->used++];
+    c->origin = *key;
+    c->pkts = 0;
+    c->octets = 0;
   }
 
-  f->packets++;
-  f->bytes += wire_bytes;
+  c->pkts++;
+  c->octets += wire_octets;
   return true;
 }
 
-void flow_table_print(const flow_table_t *t, FILE *out)
+void conn_table_dump(const conn_table_t *t, FILE *out)
 {
-  for (size_t i = 0; i < t->count; i++)
+  for (size_t i = 0; i < t->used; i++)
   {
-    const flow_t *f = &t->items[i];
+    const conn_t *c = &t->rows[i];
     char a[16];
     char b[16];
-    fmt_ipv4(a, sizeof a, f->first.src_ip);
-    fmt_ipv4(b, sizeof b, f->first.dst_ip);
+    format_ip4(a, sizeof a, c->origin.from_ip);
+    format_ip4(b, sizeof b, c->origin.to_ip);
     fprintf(out, "%s %s:%u <> %s:%u packets=%llu bytes=%llu\n",
-            f->first.protocol == IPPROTO_TCP_NUM ? "TCP" : "UDP",
-            a, f->first.src_port, b, f->first.dst_port,
-            (unsigned long long)f->packets, (unsigned long long)f->bytes);
+            c->origin.proto == PROTO_TCP ? "TCP" : "UDP",
+            a, c->origin.from_port, b, c->origin.to_port,
+            (unsigned long long)c->pkts, (unsigned long long)c->octets);
   }
 }
 
@@ -570,41 +570,41 @@ static void print_elapsed(FILE *out, int64_t micros)
           (unsigned long long)(mag % 1000000U));
 }
 
-int report_capture(const uint8_t *buf, size_t len, bool summary_only, FILE *out, FILE *err)
+int run_report(const uint8_t *buf, size_t len, bool summary_only, FILE *out, FILE *err)
 {
-  pcap_reader_t rd;
-  pcap_status_t st = pcap_open(&rd, buf, len);
-  if (st != PCAP_OK)
+  cap_cursor_t cur;
+  cap_status_t st = cap_begin(&cur, buf, len);
+  if (st != CAP_OK)
   {
-    fprintf(err, "myapp: %s\n", pcap_strerror(st));
+    fprintf(err, "myapp: %s\n", cap_status_text(st));
     return 2;
   }
 
-  flow_table_t flows;
-  flow_table_init(&flows);
-  pcap_record_t rec;
+  conn_table_t conns;
+  conn_table_init(&conns);
+  cap_frame_t fr;
   int64_t first_us = 0;
   int rc = 0;
 
-  while ((st = pcap_next(&rd, &rec)) == PCAP_OK)
+  while ((st = cap_fetch(&cur, &fr)) == CAP_OK)
   {
-    int64_t now_us = (int64_t)rec.ts_sec * 1000000 + (int64_t)rec.ts_usec;
-    if (rd.index == 1)
+    int64_t now_us = (int64_t)fr.sec * 1000000 + (int64_t)fr.usec;
+    if (cur.count_read == 1)
     {
       first_us = now_us;
     }
 
-    char line[LINE_MAX_LEN];
-    flow_key_t key = {0, 0, 0, 0, 0};
-    bool is_flow = decode_frame(rec.data, rec.caplen, rec.origlen, line, sizeof line, &key);
+    char desc[DESC_MAX];
+    conn_key_t key = {0, 0, 0, 0, 0};
+    bool is_l4 = describe_frame(fr.bytes, fr.captured, fr.wire_len, desc, sizeof desc, &key);
 
     if (!summary_only)
     {
-      fprintf(out, "%zu ", rd.index);
+      fprintf(out, "%zu ", cur.count_read);
       print_elapsed(out, now_us - first_us);
-      fprintf(out, " %s\n", line);
+      fprintf(out, " %s\n", desc);
     }
-    if (is_flow && !flow_table_add(&flows, &key, rec.origlen)) // GCOVR_EXCL_START
+    if (is_l4 && !conn_table_note(&conns, &key, fr.wire_len)) // GCOVR_EXCL_START
     {
       fprintf(err, "myapp: out of memory\n");
       rc = 2;
@@ -612,9 +612,9 @@ int report_capture(const uint8_t *buf, size_t len, bool summary_only, FILE *out,
     } // GCOVR_EXCL_STOP
   }
 
-  if (rc == 0 && st != PCAP_END)
+  if (rc == 0 && st != CAP_DONE)
   {
-    fprintf(err, "myapp: frame %zu: %s\n", rd.index + 1, pcap_strerror(st));
+    fprintf(err, "myapp: frame %zu: %s\n", cur.count_read + 1, cap_status_text(st));
     rc = 2;
   }
   if (rc == 0)
@@ -623,9 +623,9 @@ int report_capture(const uint8_t *buf, size_t len, bool summary_only, FILE *out,
     {
       fputc('\n', out);
     }
-    flow_table_print(&flows, out);
+    conn_table_dump(&conns, out);
   }
 
-  flow_table_free(&flows);
+  conn_table_free(&conns);
   return rc;
 }
