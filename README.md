@@ -48,6 +48,16 @@ calls `report_capture`.
 | TCP 68.85.2.101:49152 <> 64.233.169.105:80    |         13 |     4403 |                13 |             4KB |
 | UDP 68.85.2.101:41337 <> 64.233.169.105:33434 |          1 |       82 |                 1 |              82 |
 
+Below are the two conversation tabs inside of WireShark that matched with my parser's result
+![Wireshark TCP conversation](scripts/tcp-conversation.png)
+![Wireshark UDP conversation](scripts/udp-conversation.png)
+
+After turn on `Validate the TCP checksum if possible` settings, I went through all the frame and found out that frame 15 was flag with `Checksum incorrect`
+
+Comparing the few frames after turning off `Relative sequence numbers` settings, the sequence number now matched with what my parser showed. I believed that Wireshark prior to turning off the above settings scale the sequence number relatively so that the number that displayed were small.
+
+On the frame 15 of `snaplen.pcap` it said `Packet size limited during capture` and my parser said `15 0.097004 TCP 64.233.169.105:80 > 68.85.2.101:49152 [.] seq=2215467234 ack=3127851098 win=1050 len=1460 cksum=partial`. The length is the same and checksum was partial as the indication that the capture did not keep the whole segment which matched with the info that WireShark printed out.
+
 ### Disagreements found
 
 I did not find any significant difference between my parser and WireShark, the difference that I found was the window frame where taken the below output (day-in-the-life.pcap) for example
