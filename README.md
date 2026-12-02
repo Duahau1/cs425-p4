@@ -6,11 +6,11 @@
 
 ## Known Bugs or Issues
 
-- TODO: add anything else you find.
+There were no known bugs that I knew of after testing.
 
 ## Experience
 
-TODO: Describe your experience with the project (struggles, breakthroughs, etc.).
+The project was very straight-forward and I was able to get it done pretty quick with the help of Copilot. The part where I have to use WireShark to compare was very helpful and was a good crosscheck to see if there were any bugs in the program.
 
 ## Design
 
@@ -42,31 +42,42 @@ calls `report_capture`.
 
 | Flow                                          | My packets | My bytes | Wireshark packets | Wireshark bytes |
 | --------------------------------------------- | ---------: | -------: | ----------------: | --------------: |
-| UDP 0.0.0.0:68 <> 255.255.255.255:67          |          2 |      684 |              TODO |            TODO |
-| UDP 68.85.2.1:67 <> 255.255.255.255:68        |          2 |      684 |              TODO |            TODO |
-| UDP 68.85.2.101:51334 <> 68.87.71.226:53      |          2 |      164 |              TODO |            TODO |
-| TCP 68.85.2.101:49152 <> 64.233.169.105:80    |         13 |     4403 |              TODO |            TODO |
-| UDP 68.85.2.101:41337 <> 64.233.169.105:33434 |          1 |       82 |              TODO |            TODO |
+| UDP 0.0.0.0:68 <> 255.255.255.255:67          |          2 |      684 |                 2 |             684 |
+| UDP 68.85.2.1:67 <> 255.255.255.255:68        |          2 |      684 |                 2 |             684 |
+| UDP 68.85.2.101:51334 <> 68.87.71.226:53      |          2 |      164 |                 2 |             164 |
+| TCP 68.85.2.101:49152 <> 64.233.169.105:80    |         13 |     4403 |                13 |             4KB |
+| UDP 68.85.2.101:41337 <> 64.233.169.105:33434 |          1 |       82 |                 1 |              82 |
 
 ### Disagreements found
 
-TODO: What disagreed with Wireshark, what caused it, and how you fixed it. Write "none"
-if everything matched.
+I did not find any significant difference between my parser and WireShark, the difference that I found was the window frame where taken the below output (day-in-the-life.pcap) for example
+
+```
+17 0.097455 TCP 68.85.2.101:49152 > 64.233.169.105:80 [.] seq=3127851098 ack=2215467234 win=502 len=0 cksum=ok
+```
+
+The `win` in WireShark is
+
+```
+17	0.097455	68.85.2.101	64.233.169.105	TCP	66	[TCP Dup ACK 12#1] 49152 → 80 [ACK] Seq=3127851098 Ack=2215467234 Win=64256 Len=0 SLE=2215468694 SRE=2215469350
+```
+
+The math matches exactly: 502 × 128 = 64256. For frame 16, 1050 is consistent with a scale factor of 1, so it remains 1050. Check the TCP Window Scale option in the SYN packets to confirm each direction’s factor.
 
 ### Questions
 
 1. Why do the first DHCP messages come from `0.0.0.0` and go to `255.255.255.255`?
 
-   TODO
+   The client has not received an IP address yet and does not know the DHCP server, so it broadcasts the request from `0.0.0.0`.
 
 2. The ARP request is 42 bytes and the reply is 60. Why?
 
-   TODO
+   The 42-byte request contains only Ethernet and ARP headers. The reply is padded to Ethernet's 60-byte minimum frame size (not including the FCS).
 
 3. Which frame has a bad checksum, and what did TCP do about it? Name the frames.
 
-   TODO
+   From day-in-the-life.pcap, my parser marks frame 15's checksum bad. Frame 17 is a duplicate ACK, and frame 18 retransmits the missing segment with a valid checksum.
 
 4. What is frame 24, and what made the router send it?
 
-   TODO
+   Frame 24 is an ICMP time-exceeded message from the router. The UDP probe in frame 23 reached TTL zero in transit, so the router returned it.
