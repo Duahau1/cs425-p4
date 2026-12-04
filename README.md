@@ -34,7 +34,7 @@ calls `report_capture`.
 
 - `make check` runs the Unity tests in `tests/lab-test.c`.
 - `make report` writes the coverage report.
-- `./build/release/myapp p4-captures/malformed.pcap | diff - p4-captures/malformed.txt`
+- `./build/release/myapp malformed.pcap | diff - malformed.txt`
 
 ## Wireshark
 

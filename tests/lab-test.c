@@ -839,13 +839,13 @@ static void test_report_empty_capture(void)
 /* Compare the supplied malformed.pcap with the expected output, when it is present. */
 static void test_report_matches_malformed_txt(void)
 {
-  FILE *pc = fopen("p4-captures/malformed.pcap", "rb");
-  FILE *tx = fopen("p4-captures/malformed.txt", "rb");
+  FILE *pc = fopen("malformed.pcap", "rb");
+  FILE *tx = fopen("malformed.txt", "rb");
   if (pc == NULL || tx == NULL)
   {
     if (pc) fclose(pc);
     if (tx) fclose(tx);
-    TEST_IGNORE_MESSAGE("p4-captures not present");
+    TEST_IGNORE_MESSAGE("malformed.pcap/malformed.txt not present");
     return;
   }
   static uint8_t cap[1 << 16];
