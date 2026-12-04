@@ -1,6 +1,6 @@
 
-./build/release/myapp p4-captures/day-in-the-life.pcap
-./build/release/myapp p4-captures/day-in-the-life-be.pcap
-./build/release/myapp p4-captures/snaplen.pcap
-./build/release/myapp p4-captures/truncated.pcap
-./build/release/myapp p4-captures/malformed.pcap
+./build/release/myapp day-in-the-life.pcap
+./build/release/myapp day-in-the-life-be.pcap
+./build/release/myapp snaplen.pcap
+./build/release/myapp truncated.pcap
+./build/release/myapp malformed.pcap
