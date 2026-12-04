@@ -6,7 +6,7 @@
 
 ## Known Bugs or Issues
 
-There were no known bugs that I knew of after testing.
+There were no known bugs that I knew of after testing. malformed.pcap matches the supplied malformed.txt exactly also what were printed matched what WireShark represented as well.
 
 ## Experience
 
@@ -45,7 +45,7 @@ calls `report_capture`.
 | UDP 0.0.0.0:68 <> 255.255.255.255:67          |          2 |      684 |                 2 |             684 |
 | UDP 68.85.2.1:67 <> 255.255.255.255:68        |          2 |      684 |                 2 |             684 |
 | UDP 68.85.2.101:51334 <> 68.87.71.226:53      |          2 |      164 |                 2 |             164 |
-| TCP 68.85.2.101:49152 <> 64.233.169.105:80    |         13 |     4403 |                13 |             4KB |
+| TCP 68.85.2.101:49152 <> 64.233.169.105:80    |         13 |     4403 |                13 |            4403 |
 | UDP 68.85.2.101:41337 <> 64.233.169.105:33434 |          1 |       82 |                 1 |              82 |
 
 Below are the two conversation tabs inside of WireShark that matched with my parser's result
@@ -60,7 +60,7 @@ On the frame 15 of `snaplen.pcap` it said `Packet size limited during capture` a
 
 ### Disagreements found
 
-I did not find any significant difference between my parser and WireShark, the difference that I found was the window frame where taken the below output (day-in-the-life.pcap) for example
+The difference that I found was the window frame where taken the below output (day-in-the-life.pcap) for example
 
 ```
 17 0.097455 TCP 68.85.2.101:49152 > 64.233.169.105:80 [.] seq=3127851098 ack=2215467234 win=502 len=0 cksum=ok
