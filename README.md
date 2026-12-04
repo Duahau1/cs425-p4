@@ -78,11 +78,11 @@ The math matches exactly: 502 × 128 = 64256. For frame 16, 1050 is consistent w
 
 1. Why do the first DHCP messages come from `0.0.0.0` and go to `255.255.255.255`?
 
-   The client has not received an IP address yet and does not know the DHCP server, so it broadcasts the request from `0.0.0.0`.
+   In frames 1 and 3, the client has no assigned IP or known server, so it broadcasts from `0.0.0.0` to `255.255.255.255`.
 
 2. The ARP request is 42 bytes and the reply is 60. Why?
 
-   The 42-byte request contains only Ethernet and ARP headers. The reply is padded to Ethernet's 60-byte minimum frame size (not including the FCS).
+   Frame 6's 42-byte request contains only Ethernet and ARP headers; frame 7's 60-byte reply is padded to Ethernet's minimum frame size (excluding FCS).
 
 3. Which frame has a bad checksum, and what did TCP do about it? Name the frames.
 
